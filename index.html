@@ -381,7 +381,7 @@
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'amigo-secreto-better-vip';
         // Almacenamiento compartido gratuito para entornos estáticos (GitHub Pages)
-        const PUBLIC_SYNC_ENDPOINT = 'https://kvdb.io/2iQLQdw36DnWMa1xTvAxa9/better_vip_sorteo_2026';
+        const PUBLIC_SYNC_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzbNI9oHs25XMTPSUBoJHbS8GNi49kx-EDPj-p0bwciz4eX9WWHmNDF_imFPdOcnTF-/exec';
 
         /**
          * ALGORITMO MATEMÁTICO DE SORTEO (DERANGEMENT / CICLO ÚNICO ALEATORIO)
@@ -520,12 +520,18 @@
         }
 
         async function fetchPublicState() {
+            if (PUBLIC_SYNC_ENDPOINT.startsWith('PEGA_AQUI')) {
+                lastSyncError = 'falta pegar la URL del script en PUBLIC_SYNC_ENDPOINT';
+                return undefined;
+            }
             try {
                 const res = await fetch(`${PUBLIC_SYNC_ENDPOINT}?t=${Date.now()}`, { cache: 'no-store' });
                 if (res.status === 404) { lastSyncError = 'HTTP 404'; return null; }
                 if (!res.ok) { lastSyncError = 'HTTP ' + res.status; return undefined; }
                 lastSyncError = '';
-                return await res.json();
+                const data = await res.json();
+                if (data && data.empty) return null;
+                return data;
             } catch (e) {
                 lastSyncError = 'sin red / bloqueado (CORS)';
                 console.error('fetchPublicState:', e);
@@ -540,7 +546,7 @@
                     headers: { 'Content-Type': 'text/plain' },
                     body: JSON.stringify(data)
                 });
-                if (!res.ok) lastSyncError = 'HTTP ' + res.status + ' al guardar, casillero ' + PUBLIC_SYNC_ENDPOINT.split('/')[3].slice(0,6);
+                if (!res.ok) lastSyncError = 'HTTP ' + res.status + ' al guardar';
                 return res.ok;
             } catch (e) {
                 lastSyncError = 'sin red / bloqueado (CORS)';
