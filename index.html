@@ -376,6 +376,8 @@
         let roomId = 'better-vip-2026';
         let unsubscribeRoom = null;
         let pollingInterval = null;
+        let isOffline = false;
+        let lastSyncError = '';
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'amigo-secreto-better-vip';
         // Almacenamiento compartido gratuito para entornos estáticos (GitHub Pages)
@@ -520,10 +522,13 @@
         async function fetchPublicState() {
             try {
                 const res = await fetch(`${PUBLIC_SYNC_ENDPOINT}?t=${Date.now()}`, { cache: 'no-store' });
-                if (res.status === 404) return null;
-                if (!res.ok) throw new Error('Error de red');
+                if (res.status === 404) { lastSyncError = 'HTTP 404'; return null; }
+                if (!res.ok) { lastSyncError = 'HTTP ' + res.status; return undefined; }
+                lastSyncError = '';
                 return await res.json();
             } catch (e) {
+                lastSyncError = 'sin red / bloqueado (CORS)';
+                console.error('fetchPublicState:', e);
                 return undefined;
             }
         }
@@ -535,63 +540,82 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(data)
                 });
+                if (!res.ok) lastSyncError = 'HTTP ' + res.status + ' al guardar';
                 return res.ok;
             } catch (e) {
+                lastSyncError = 'sin red / bloqueado (CORS)';
+                console.error('pushPublicState:', e);
                 return false;
             }
         }
 
-        async function connectToPublicCloudSync() {
-            const remoteData = await fetchPublicState();
+        function applyRemote(remoteData) {
+            appState = {
+                participants: remoteData.participants,
+                assignments: remoteData.assignments,
+                viewed: Array.isArray(remoteData.viewed) ? remoteData.viewed : []
+            };
+        }
 
-            if (remoteData && Array.isArray(remoteData.participants) && remoteData.assignments) {
-                appState = {
-                    participants: remoteData.participants,
-                    assignments: remoteData.assignments,
-                    viewed: Array.isArray(remoteData.viewed) ? remoteData.viewed : []
-                };
+        function isValidRemote(d) {
+            return d && Array.isArray(d.participants) && d.assignments && Object.keys(d.assignments).length > 0;
+        }
+
+        async function connectToPublicCloudSync() {
+            let remoteData = await fetchPublicState();
+            isOffline = false;
+
+            if (isValidRemote(remoteData)) {
+                applyRemote(remoteData);
                 updateSyncBadge(true, 'Sincronizado en vivo');
             } else if (remoteData === null) {
-                // Primera vez que se abre la sala: crear el sorteo único para todos
+                // Primera vez: crear el sorteo único y volver a leerlo para adoptar el que quedó guardado
                 const initialData = {
                     participants: [...DEFAULT_NAMES],
                     assignments: generateDerangement(DEFAULT_NAMES),
                     viewed: [],
                     updatedAt: Date.now()
                 };
-                appState = initialData;
-                await pushPublicState(initialData);
-                updateSyncBadge(true, 'Sincronizado en vivo');
+                const ok = await pushPublicState(initialData);
+                const check = ok ? await fetchPublicState() : undefined;
+                if (isValidRemote(check)) {
+                    applyRemote(check);
+                    updateSyncBadge(true, 'Sincronizado en vivo');
+                } else {
+                    isOffline = true;
+                }
             } else {
-                appState = {
-                    participants: [...DEFAULT_NAMES],
-                    assignments: generateDerangement(DEFAULT_NAMES),
-                    viewed: []
-                };
-                updateSyncBadge(false, 'Sin conexión');
+                isOffline = true;
+            }
+
+            if (isOffline) {
+                // NO se genera sorteo local: cada celular tendría parejas distintas
+                appState = { participants: [...DEFAULT_NAMES], assignments: {}, viewed: [] };
+                updateSyncBadge(false, 'Sin conexión con la sala (' + (lastSyncError || 'error') + ') · reintentando...');
             }
 
             renderParticipantsGrid();
 
-            // Actualizar automáticamente cada 3 segundos para ver en vivo quién entra desde otro celular
+            // Actualizar cada 3 segundos para ver en vivo quién ya entró
             if (pollingInterval) clearInterval(pollingInterval);
             pollingInterval = setInterval(async () => {
+                if (isOffline) {
+                    await connectToPublicCloudSync();
+                    return;
+                }
                 const latest = await fetchPublicState();
-                if (latest && Array.isArray(latest.participants) && latest.assignments) {
-                    const prevViewed = JSON.stringify(appState.viewed);
-                    const nextViewed = JSON.stringify(latest.viewed || []);
-                    const prevAssign = JSON.stringify(appState.assignments);
-                    const nextAssign = JSON.stringify(latest.assignments);
-
-                    if (prevViewed !== nextViewed || prevAssign !== nextAssign) {
-                        appState = {
-                            participants: latest.participants,
-                            assignments: latest.assignments,
-                            viewed: Array.isArray(latest.viewed) ? latest.viewed : []
-                        };
+                if (isValidRemote(latest)) {
+                    const changed =
+                        JSON.stringify(appState.viewed) !== JSON.stringify(latest.viewed || []) ||
+                        JSON.stringify(appState.assignments) !== JSON.stringify(latest.assignments) ||
+                        JSON.stringify(appState.participants) !== JSON.stringify(latest.participants);
+                    if (changed) {
+                        applyRemote(latest);
                         renderParticipantsGrid();
                     }
                     updateSyncBadge(true, 'Sincronizado en vivo');
+                } else {
+                    updateSyncBadge(false, 'Reconectando... (' + (lastSyncError || 'error') + ')');
                 }
             }, 3000);
         }
@@ -790,6 +814,10 @@
         }
 
         function selectParticipant(name) {
+            if (isOffline || !appState.assignments || !appState.assignments[name]) {
+                showToast('Aún sin conexión con la sala. Espera unos segundos e inténtalo de nuevo.');
+                return;
+            }
             if (appState.viewed.includes(name)) {
                 showToast('Este participante ya consultó su amigo secreto');
                 return;
