@@ -393,6 +393,7 @@
         let unsubscribeRoom = null;
         let pollingInterval = null;
         let isOffline = false;
+        let writeInFlight = 0;
         let lastSyncError = '';
 
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'amigo-secreto-better-vip';
@@ -659,11 +660,13 @@
             // Actualizar cada 3 segundos para ver en vivo quién ya entró
             if (pollingInterval) clearInterval(pollingInterval);
             pollingInterval = setInterval(async () => {
+                if (writeInFlight > 0) return;
                 if (isOffline) {
                     await connectToPublicCloudSync();
                     return;
                 }
                 const latest = await fetchPublicState();
+                if (writeInFlight > 0) return;
                 if (isValidRemote(latest)) {
                     const changed =
                         JSON.stringify(appState.viewed) !== JSON.stringify(latest.viewed || []) ||
@@ -738,25 +741,54 @@
                 return;
             }
 
-            // Leer estado más reciente antes de guardar para no pisar a alguien que entró al mismo segundo
-            const latest = await fetchPublicState();
-            const mergedViewed = new Set([
-                ...(latest && Array.isArray(latest.viewed) && newData.viewed !== undefined && newData.viewed.length > 0 ? latest.viewed : []),
-                ...(appState.viewed || [])
-            ]);
+            // Ruta pública (hoja de Google): leer -> fusionar -> guardar -> verificar, con reintentos
+            const isReset = Array.isArray(newData.viewed) && newData.viewed.length === 0;
+            const wantedViewed = Array.isArray(newData.viewed) ? newData.viewed : [];
+            writeInFlight++;
+            try {
+                let confirmed = false;
+                for (let attempt = 0; attempt < 5 && !confirmed; attempt++) {
+                    const latest = await fetchPublicState();
+                    const base = isValidRemote(latest) ? latest : null;
 
-            const payload = {
-                participants: appState.participants,
-                assignments: (latest && latest.assignments && !newData.assignments) ? latest.assignments : appState.assignments,
-                viewed: newData.viewed && newData.viewed.length === 0 ? [] : Array.from(mergedViewed),
-                updatedAt: Date.now()
-            };
+                    const merged = isReset
+                        ? []
+                        : Array.from(new Set([...((base && base.viewed) || []), ...wantedViewed]));
 
-            appState = payload;
-            renderParticipantsGrid();
-            const ok = await pushPublicState(payload);
-            if (!ok) {
-                showToast('No se pudo guardar en la nube, revisa tu conexión');
+                    const payload = {
+                        participants: newData.participants || (base ? base.participants : appState.participants),
+                        assignments: newData.assignments || (base ? base.assignments : appState.assignments),
+                        viewed: merged,
+                        updatedAt: Date.now()
+                    };
+
+                    appState = payload;
+                    renderParticipantsGrid();
+
+                    const ok = await pushPublicState(payload);
+                    if (ok) {
+                        const check = await fetchPublicState();
+                        if (isValidRemote(check)) {
+                            const sameAssign = JSON.stringify(check.assignments) === JSON.stringify(payload.assignments);
+                            const hasAll = isReset
+                                ? (check.viewed || []).length === 0
+                                : wantedViewed.every(n => (check.viewed || []).includes(n));
+                            if (sameAssign && hasAll) {
+                                applyRemote(check);
+                                renderParticipantsGrid();
+                                confirmed = true;
+                                break;
+                            }
+                        }
+                    }
+                    // Alguien escribió al mismo tiempo: esperar un poco y volver a intentar
+                    await new Promise(r => setTimeout(r, 300 + Math.random() * 900));
+                }
+                if (!confirmed) {
+                    showToast('No se pudo confirmar el guardado en la nube. Revisa tu conexión.');
+                }
+            } finally {
+                writeInFlight--;
             }
         }
 
@@ -912,14 +944,14 @@
             document.getElementById('reveal-giver-name').textContent = selectedUser;
             document.getElementById('reveal-receiver-name').textContent = receiver;
 
-            // Guardar inmediatamente en la nube que esta persona ya ingresó
-            if (!appState.viewed.includes(selectedUser)) {
-                const updatedViewed = [...appState.viewed, selectedUser];
-                await persistRoomState({ viewed: updatedViewed });
-            }
-
             switchView('view-reveal');
             triggerConfetti();
+
+            // Guardar en la nube que esta persona ya ingresó (en segundo plano, con reintentos)
+            if (!appState.viewed.includes(selectedUser)) {
+                const updatedViewed = [...appState.viewed, selectedUser];
+                persistRoomState({ viewed: updatedViewed });
+            }
         }
 
         function hideAndFinish() {
