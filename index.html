@@ -114,10 +114,10 @@
             <!-- Pie de tarjeta: Progreso y Reinicio -->
             <div class="mt-7 pt-5 border-t border-stone-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-stone-500">
                 <div class="flex items-center gap-2">
-                    <span id="progress-badge" class="font-semibold text-forest-700 bg-forest-700/10 px-2.5 py-1 rounded-lg">0 de 10 consultados</span>
+                    <span id="progress-badge" class="font-semibold text-forest-700 bg-forest-700/10 px-2.5 py-1 rounded-lg">0 de 14 ingresaron</span>
                     <span id="sync-status" class="inline-flex items-center gap-1 text-emerald-700 font-medium">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                        Sincronizado en vivo
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                        Conectando sala...
                     </span>
                 </div>
                 <button onclick="openResetModal()" class="text-crimson-700 hover:text-crimson-800 font-semibold hover:underline flex items-center gap-1 py-1 px-2 rounded-lg transition">
@@ -345,7 +345,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         /**
          * ESTADO GLOBAL Y CONFIGURACIÓN
@@ -373,10 +373,13 @@
         let db = null;
         let auth = null;
         let currentUser = null;
-        let roomId = null;
+        let roomId = 'better-vip-2026';
         let unsubscribeRoom = null;
+        let pollingInterval = null;
 
-        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'amigo-secreto-better-vip';
+        // Almacenamiento compartido gratuito para entornos estáticos (GitHub Pages)
+        const PUBLIC_SYNC_ENDPOINT = 'https://kvdb.io/A2k8vP9mX4qL7nR3wT6yZ1/better_vip_sorteo_2026';
 
         /**
          * ALGORITMO MATEMÁTICO DE SORTEO (DERANGEMENT / CICLO ÚNICO ALEATORIO)
@@ -409,67 +412,22 @@
         }
 
         function createRandomRoomId() {
-            return 'sorteo-' + Math.random().toString(36).substring(2, 10);
+            return 'better-vip-2026';
         }
 
         function getRoomDocRef(id) {
             return doc(db, 'artifacts', appId, 'public', 'data', 'amigo_secreto_salas', id);
         }
 
-        function getCleanBaseUrl() {
-            const href = window.location.href;
-            const hashIndex = href.indexOf('#');
-            const withoutHash = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
-            if (isPreviewSandbox()) {
-                return '';
-            }
-            return withoutHash;
-        }
-
-        function isPreviewSandbox() {
-            const href = window.location.href;
-            return (
-                href.startsWith('about:') ||
-                href.startsWith('blob:') ||
-                href.startsWith('data:') ||
-                href.startsWith('file:') ||
-                window.location.hostname === 'localhost' ||
-                window.location.hostname === '127.0.0.1' ||
-                window.location.hostname.includes('googleusercontent.com') ||
-                window.location.hostname.includes('webcontainer')
-            );
-        }
-
-        function downloadHtmlFile() {
-            const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
-            const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = 'amigo-secreto.html';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-            showToast('Archivo amigo-secreto.html descargado');
-        }
-
-        /**
-         * CODIFICACIÓN Y DECODIFICACIÓN BASE64URL PARA ENLACES INDIVIDUALES
-         */
-        function encodeIndividualToken(giver, receiver) {
-            try {
-                const salt = Math.random().toString(36).slice(2, 7);
-                const payload = JSON.stringify({ g: giver, r: receiver, n: salt });
-                const utf8Bytes = new TextEncoder().encode(payload);
-                let binary = '';
-                utf8Bytes.forEach((b, idx) => {
-                    const obfuscated = b ^ (0x5A + (idx % 17));
-                    binary += String.fromCharCode(obfuscated);
-                });
-                return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-            } catch (e) {
-                return '';
+        function updateSyncBadge(connected, label) {
+            const statusEl = document.getElementById('sync-status');
+            if (!statusEl) return;
+            if (connected) {
+                statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> ${label || 'Sincronizado en vivo'}`;
+                statusEl.className = 'inline-flex items-center gap-1 text-emerald-700 font-medium';
+            } else {
+                statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> ${label || 'Reconectando...'}`;
+                statusEl.className = 'inline-flex items-center gap-1 text-amber-700 font-medium';
             }
         }
 
@@ -514,24 +472,9 @@
         }
 
         /**
-         * INICIALIZACIÓN CON SINCRONIZACIÓN EN LA NUBE
+         * INICIALIZACIÓN CON SINCRONIZACIÓN EN LA NUBE (MULTIDISPOSITIVO)
          */
         async function initApp() {
-            const isPublicStaticHost = !isPreviewSandbox() && typeof __firebase_config === 'undefined';
-            if (isPublicStaticHost) {
-                const btnDownload = document.getElementById('btn-download-html');
-                const btnGroup = document.getElementById('btn-group-link');
-                const syncStatus = document.getElementById('sync-status');
-                if (btnDownload) btnDownload.classList.add('hidden');
-                if (btnGroup) btnGroup.classList.add('hidden');
-                if (syncStatus) syncStatus.classList.add('hidden');
-            }
-
-            const banner = document.getElementById('hosting-banner');
-            if (banner && isPreviewSandbox()) {
-                banner.classList.remove('hidden');
-            }
-
             const rawHash = window.location.hash;
 
             // Verificar si es un enlace individual (#p=...)
@@ -540,6 +483,11 @@
                 personalAssignment = individualData;
                 showPersonalView(individualData.giver, individualData.receiver);
                 return;
+            }
+
+            // Limpiar parámetros de sala innecesarios para que todos entren al mismo enlace base
+            if (window.location.hash.includes('sala=')) {
+                history.replaceState(null, '', window.location.pathname + window.location.search);
             }
 
             try {
@@ -558,30 +506,94 @@
                     }
                 }
             } catch (err) {
-                console.error('Error iniciando sincronización:', err);
+                console.error('Error iniciando Firebase:', err);
             }
 
             if (db && currentUser) {
-                // Determinar o crear el ID de la sala compartida en la URL
-                let urlRoom = getRoomIdFromUrl();
-                if (!urlRoom) {
-                    urlRoom = createRandomRoomId();
-                    history.replaceState(null, '', `#sala=${urlRoom}`);
-                }
-                roomId = urlRoom;
                 await connectToSharedRoom(roomId);
             } else {
-                // Limpiar hash #sala=... si estamos en alojamiento estático (ej. GitHub Pages)
-                if (window.location.hash.includes('sala=')) {
-                    history.replaceState(null, '', window.location.pathname + window.location.search);
-                }
+                // Sincronización global compartida para GitHub Pages
+                await connectToPublicCloudSync();
+            }
+        }
+
+        async function fetchPublicState() {
+            try {
+                const res = await fetch(`${PUBLIC_SYNC_ENDPOINT}?t=${Date.now()}`, { cache: 'no-store' });
+                if (res.status === 404) return null;
+                if (!res.ok) throw new Error('Error de red');
+                return await res.json();
+            } catch (e) {
+                return undefined;
+            }
+        }
+
+        async function pushPublicState(data) {
+            try {
+                const res = await fetch(PUBLIC_SYNC_ENDPOINT, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(data)
+                });
+                return res.ok;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        async function connectToPublicCloudSync() {
+            const remoteData = await fetchPublicState();
+
+            if (remoteData && Array.isArray(remoteData.participants) && remoteData.assignments) {
+                appState = {
+                    participants: remoteData.participants,
+                    assignments: remoteData.assignments,
+                    viewed: Array.isArray(remoteData.viewed) ? remoteData.viewed : []
+                };
+                updateSyncBadge(true, 'Sincronizado en vivo');
+            } else if (remoteData === null) {
+                // Primera vez que se abre la sala: crear el sorteo único para todos
+                const initialData = {
+                    participants: [...DEFAULT_NAMES],
+                    assignments: generateDerangement(DEFAULT_NAMES),
+                    viewed: [],
+                    updatedAt: Date.now()
+                };
+                appState = initialData;
+                await pushPublicState(initialData);
+                updateSyncBadge(true, 'Sincronizado en vivo');
+            } else {
                 appState = {
                     participants: [...DEFAULT_NAMES],
                     assignments: generateDerangement(DEFAULT_NAMES),
                     viewed: []
                 };
-                renderParticipantsGrid();
+                updateSyncBadge(false, 'Sin conexión');
             }
+
+            renderParticipantsGrid();
+
+            // Actualizar automáticamente cada 3 segundos para ver en vivo quién entra desde otro celular
+            if (pollingInterval) clearInterval(pollingInterval);
+            pollingInterval = setInterval(async () => {
+                const latest = await fetchPublicState();
+                if (latest && Array.isArray(latest.participants) && latest.assignments) {
+                    const prevViewed = JSON.stringify(appState.viewed);
+                    const nextViewed = JSON.stringify(latest.viewed || []);
+                    const prevAssign = JSON.stringify(appState.assignments);
+                    const nextAssign = JSON.stringify(latest.assignments);
+
+                    if (prevViewed !== nextViewed || prevAssign !== nextAssign) {
+                        appState = {
+                            participants: latest.participants,
+                            assignments: latest.assignments,
+                            viewed: Array.isArray(latest.viewed) ? latest.viewed : []
+                        };
+                        renderParticipantsGrid();
+                    }
+                    updateSyncBadge(true, 'Sincronizado en vivo');
+                }
+            }, 3000);
         }
 
         async function connectToSharedRoom(id) {
@@ -614,14 +626,11 @@
                         viewed: Array.isArray(data.viewed) ? data.viewed : []
                     };
                     renderParticipantsGrid();
+                    updateSyncBadge(true, 'Sincronizado en vivo');
                 }
             }, (error) => {
                 console.error('Error escuchando cambios en la sala:', error);
-                const statusEl = document.getElementById('sync-status');
-                if (statusEl) {
-                    statusEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Modo sin conexión`;
-                    statusEl.className = 'inline-flex items-center gap-1 text-amber-700 font-medium';
-                }
+                updateSyncBadge(false, 'Modo sin conexión');
             });
         }
 
@@ -629,18 +638,41 @@
             appState = { ...appState, ...newData };
             renderParticipantsGrid();
 
-            if (!db || !currentUser || !roomId) return;
-            try {
-                const roomRef = getRoomDocRef(roomId);
-                await setDoc(roomRef, {
-                    participants: appState.participants,
-                    assignments: appState.assignments,
-                    viewed: appState.viewed,
-                    updatedAt: Date.now()
-                });
-            } catch (e) {
-                console.error('Error guardando cambios compartidos:', e);
-                showToast('Error al sincronizar con el grupo');
+            if (db && currentUser && roomId) {
+                try {
+                    const roomRef = getRoomDocRef(roomId);
+                    await setDoc(roomRef, {
+                        participants: appState.participants,
+                        assignments: appState.assignments,
+                        viewed: appState.viewed,
+                        updatedAt: Date.now()
+                    });
+                } catch (e) {
+                    console.error('Error guardando cambios compartidos:', e);
+                    showToast('Error al sincronizar con el grupo');
+                }
+                return;
+            }
+
+            // Leer estado más reciente antes de guardar para no pisar a alguien que entró al mismo segundo
+            const latest = await fetchPublicState();
+            const mergedViewed = new Set([
+                ...(latest && Array.isArray(latest.viewed) && newData.viewed !== undefined && newData.viewed.length > 0 ? latest.viewed : []),
+                ...(appState.viewed || [])
+            ]);
+
+            const payload = {
+                participants: appState.participants,
+                assignments: (latest && latest.assignments && !newData.assignments) ? latest.assignments : appState.assignments,
+                viewed: newData.viewed && newData.viewed.length === 0 ? [] : Array.from(mergedViewed),
+                updatedAt: Date.now()
+            };
+
+            appState = payload;
+            renderParticipantsGrid();
+            const ok = await pushPublicState(payload);
+            if (!ok) {
+                showToast('No se pudo guardar en la nube, revisa tu conexión');
             }
         }
 
@@ -999,7 +1031,6 @@
 
         // Exponer funciones al ámbito global para los atributos onclick del HTML
         Object.assign(window, {
-            downloadHtmlFile,
             handleCopyIndividual,
             openWhatsAppModal,
             closeWhatsAppModal,
