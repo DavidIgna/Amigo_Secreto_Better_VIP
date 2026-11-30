@@ -194,6 +194,10 @@
                 <p class="text-xs text-stone-500 mt-3 font-medium">¡Guarda bien el secreto hasta el día del intercambio!</p>
             </div>
 
+            <button type="button" onclick="copyMyPersonalLink()" class="mb-3 w-full sm:w-auto px-6 py-3 rounded-xl bg-forest-900/80 hover:bg-forest-900 border border-cream-50/20 text-cream-100 font-semibold transition text-xs sm:text-sm flex items-center justify-center gap-2 mx-auto">
+                Copiar mi enlace privado (para volver a verlo)
+            </button>
+
             <button onclick="hideAndFinish()" class="w-full sm:w-auto px-8 py-4 rounded-xl bg-gold-500 hover:bg-gold-600 text-forest-950 font-bold shadow-lg shadow-black/20 transition transform active:scale-95 flex items-center justify-center gap-2 mx-auto text-sm sm:text-base">
                 <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
@@ -488,6 +492,24 @@
             } catch (e) {
                 return null;
             }
+        }
+
+        function encodeIndividualToken(giver, receiver) {
+            const bytes = new TextEncoder().encode(JSON.stringify({ g: giver, r: receiver }));
+            let binary = '';
+            for (let i = 0; i < bytes.length; i++) {
+                binary += String.fromCharCode(bytes[i] ^ (0x5A + (i % 17)));
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        function getCleanBaseUrl() {
+            return window.location.href.split('#')[0].split('?')[0];
+        }
+
+        function isPreviewSandbox() {
+            const proto = window.location.protocol;
+            return !(proto === 'http:' || proto === 'https:') || !window.location.hostname;
         }
 
         function buildIndividualUrl(giver, receiver) {
@@ -1110,6 +1132,12 @@
             document.getElementById('modal-whatsapp').classList.remove('hidden');
         }
 
+        function copyMyPersonalLink() {
+            const receiver = selectedUser ? appState.assignments[selectedUser] : null;
+            if (!selectedUser || !receiver) return;
+            handleCopyIndividual(buildIndividualUrl(selectedUser, receiver), selectedUser);
+        }
+
         function handleCopyIndividual(url, giver) {
             if (isPreviewSandbox()) {
                 showToast('Descarga el HTML y súbelo a internet antes de compartir');
@@ -1176,6 +1204,7 @@
         // Exponer funciones al ámbito global para los atributos onclick del HTML
         Object.assign(window, {
             handleCopyIndividual,
+            copyMyPersonalLink,
             openWhatsAppModal,
             closeWhatsAppModal,
             copyShareLink,
