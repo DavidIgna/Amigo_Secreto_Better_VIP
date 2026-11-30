@@ -537,10 +537,10 @@
             try {
                 const res = await fetch(PUBLIC_SYNC_ENDPOINT, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'text/plain' },
                     body: JSON.stringify(data)
                 });
-                if (!res.ok) lastSyncError = 'HTTP ' + res.status + ' al guardar';
+                if (!res.ok) lastSyncError = 'HTTP ' + res.status + ' al guardar, casillero ' + PUBLIC_SYNC_ENDPOINT.split('/')[3].slice(0,6);
                 return res.ok;
             } catch (e) {
                 lastSyncError = 'sin red / bloqueado (CORS)';
