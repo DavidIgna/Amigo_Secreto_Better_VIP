@@ -386,19 +386,39 @@
         /**
          * ALGORITMO MATEMÁTICO DE SORTEO (DERANGEMENT / CICLO ÚNICO ALEATORIO)
          */
-        function generateDerangement(names) {
-            const shuffled = [...names];
-            for (let i = shuffled.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-            }
+        // Parejas que NO pueden tocarse entre sí (en ningún sentido)
+        const FORBIDDEN_PAIRS = [
+            ['Diego', 'Ahyssa Lislen']
+        ];
 
-            const map = {};
-            for (let i = 0; i < shuffled.length; i++) {
-                const giver = shuffled[i];
-                const receiver = shuffled[(i + 1) % shuffled.length];
-                map[giver] = receiver;
+        function isForbidden(giver, receiver) {
+            return FORBIDDEN_PAIRS.some(([a, b]) =>
+                (giver === a && receiver === b) || (giver === b && receiver === a)
+            );
+        }
+
+        function generateDerangement(names) {
+            for (let attempt = 0; attempt < 5000; attempt++) {
+                const shuffled = [...names];
+                for (let i = shuffled.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+                }
+
+                const map = {};
+                let valid = true;
+                for (let i = 0; i < shuffled.length; i++) {
+                    const giver = shuffled[i];
+                    const receiver = shuffled[(i + 1) % shuffled.length];
+                    if (isForbidden(giver, receiver)) { valid = false; break; }
+                    map[giver] = receiver;
+                }
+                if (valid) return map;
             }
+            // Si las restricciones fueran imposibles de cumplir, sorteo normal
+            const fallback = [...names].sort(() => Math.random() - 0.5);
+            const map = {};
+            fallback.forEach((g, i) => { map[g] = fallback[(i + 1) % fallback.length]; });
             return map;
         }
 
